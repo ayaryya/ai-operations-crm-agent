@@ -1,0 +1,272 @@
+{
+  "name": "REVIEW - CRM - Send Email",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__WEBHOOK_PATH__",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -272,
+        -48
+      ],
+      "id": "7d187433-48f7-41c4-a355-43e950e43b2a",
+      "name": "Webhook",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Claim Approved Email').item.json.email.recipient_email }}",
+        "subject": "={{ $('Claim Approved Email').item.json.email.subject }}",
+        "message": "={{ $('Claim Approved Email').item.json.email.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        -48,
+        -48
+      ],
+      "id": "87833160-5ec5-4fc4-ae1a-0731c90b84cb",
+      "name": "Send Email - Gmail",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "__GMAIL_CREDENTIAL_ID__",
+          "name": "gmailOAuth2"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/emails/' + $('Webhook').item.json.body.email.id + '/send-result' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "status",
+              "value": "failed"
+            },
+            {
+              "name": "error",
+              "value": "={{ $json.error?.message || $json.message || 'Gmail send failed' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        176,
+        112
+      ],
+      "id": "70b88c8c-4101-4763-977f-aa87444ee0ae",
+      "name": "Callback - Email Failed",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/emails/' + $('Webhook').item.json.body.email.id + '/send-result' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "status",
+              "value": "sent"
+            },
+            {
+              "name": "external_message_id",
+              "value": "={{ $('Send Email - Gmail').item.json.id }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        272,
+        -112
+      ],
+      "id": "34b1ac3f-e41c-4956-9425-f7c2641d5bcf",
+      "name": "Callback - Email Sent",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/emails/' + $('Webhook').item.json.body.email.id + '/claim-send' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        0
+      ],
+      "id": "d51a1b91-1c3e-42d3-a0fa-a0281d22760c",
+      "name": "Claim Approved Email",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "2df5ecbd-7514-4f83-aba9-eb7dada3b2f3",
+      "name": "Delivery Claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f99f7207-fbaa-4af2-ad95-02f0c7bdf66c",
+              "leftValue": "={{ $json.claimed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Claim Approved Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email - Gmail": {
+      "main": [
+        [
+          {
+            "node": "Callback - Email Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Email Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Approved Email": {
+      "main": [
+        [
+          {
+            "node": "Delivery Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Claimed?": {
+      "main": [
+        [
+          {
+            "node": "Send Email - Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}

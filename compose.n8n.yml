@@ -1,0 +1,25 @@
+services:
+  n8n:
+    image: ${N8N_IMAGE:-n8nio/n8n:2.43.8}
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:?Set N8N_EDITOR_BASE_URL}
+      WEBHOOK_URL: ${N8N_PUBLIC_BASE_URL:?Set N8N_PUBLIC_BASE_URL}
+      N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-true}
+      GENERIC_TIMEZONE: ${APP_TIMEZONE:-UTC}
+      TZ: ${APP_TIMEZONE:-UTC}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+    ports: ["${N8N_BIND_ADDRESS:-127.0.0.1}:${N8N_PORT:-5678}:5678"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["n8n_data:/home/node/.n8n"]
+    restart: unless-stopped
+    networks: [crm]
+volumes:
+  n8n_data:
+networks:
+  crm:
+    external: true
+    name: ${CRM_NETWORK:-crm-runtime_default}

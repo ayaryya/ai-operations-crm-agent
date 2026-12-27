@@ -1,0 +1,1130 @@
+{
+  "name": "REVIEW - crm-appointment",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "__WEBHOOK_PATH__",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "b04a25e8-cd51-45df-9510-22c6d4affd70",
+      "name": "Incoming Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -896,
+        64
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.body.event_type }}",
+                    "rightValue": "appointment.created",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "d8d83c7a-3193-4eb3-966c-0d2e910ff38e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CREATE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "45f5f98f-9eb1-4989-b56c-09978a2b80f2",
+                    "leftValue": "={{ $json.body.event_type }}",
+                    "rightValue": "appointment.updated",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "UPDATE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "20c7adcf-a018-45c5-826e-9bc376128a3e",
+                    "leftValue": "={{ $json.body.event_type }}",
+                    "rightValue": "appointment.cancelled",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CANCEL"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "19323be0-581b-46ed-878a-0e7b21f3bfa0",
+      "name": "Route Appointment Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -720,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "__GOOGLE_CALENDAR_ID__",
+          "mode": "list",
+          "cachedResultName": "__GOOGLE_CALENDAR_ID__"
+        },
+        "start": "={{ $json.body.appointment.scheduled_start }}",
+        "end": "={{ $json.body.appointment.scheduled_end }}",
+        "additionalFields": {
+          "description": "={{\n'CRM Appointment\\n'\n+ 'Lead ID: ' + $json.body.appointment.lead_id\n+ '\\nEmployee ID: ' + $json.body.appointment.employee_id\n+ '\\nAppointment ID: ' + $json.body.appointment.id\n+ '\\nNotes: ' + ($json.body.appointment.notes || '')\n}}",
+          "summary": "={{ 'CRM Appointment - ' + $json.body.appointment.lead_name }}"
+        }
+      },
+      "id": "828e284e-e009-4322-a080-be9ad42036c0",
+      "name": "Create an event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1120,
+        -384
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/appointments/' + $('Webhook').item.json.body.appointment.id + '/calendar-result' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "status",
+              "value": "failed"
+            },
+            {
+              "name": "error",
+              "value": "={{\n$json.body?.error?.message\n|| $json.error?.message\n|| $json.message\n|| 'Google Calendar operation failed'\n}}"
+            },
+            {
+              "name": "sync_attempt",
+              "value": "={{ $('Webhook').item.json.body.sync_attempt }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "3056f356-b016-4fe6-82c8-b30db7242690",
+      "name": "Callback - Calendar Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        752,
+        176
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $('Webhook').item.json.body.appointment.google_calendar_id || '__GOOGLE_CALENDAR_ID__' }}",
+          "mode": "id"
+        },
+        "eventId": "={{ $('Webhook').item.json.body.appointment.google_event_id }}",
+        "updateFields": {
+          "description": "={{\n'CRM Appointment\\n'\n+ 'Lead ID: ' + $('Webhook').item.json.body.appointment.lead_id\n+ '\\nEmployee ID: ' + $('Webhook').item.json.body.appointment.employee_id\n+ '\\nAppointment ID: ' + $('Webhook').item.json.body.appointment.id\n}}",
+          "end": "={{ $('Webhook').item.json.body.appointment.scheduled_end }}",
+          "start": "={{ $('Webhook').item.json.body.appointment.scheduled_start }}",
+          "summary": "={{ 'CRM Appointment - ' + $('Webhook').item.json.body.appointment.lead_name }}"
+        }
+      },
+      "id": "cd62741b-bbe5-4c84-a035-54c0a8aee74f",
+      "name": "Google Calendar Update",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        -416,
+        64
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/appointments/' + $('Webhook').item.json.body.appointment.id + '/calendar-result' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "status",
+              "value": "synced"
+            },
+            {
+              "name": "google_event_id",
+              "value": "={{ $('Webhook').item.json.body.appointment.google_event_id }}"
+            },
+            {
+              "name": "google_calendar_id",
+              "value": "={{ $('Webhook').item.json.body.appointment.google_calendar_id || '__GOOGLE_CALENDAR_ID__' }}"
+            },
+            {
+              "name": "sync_attempt",
+              "value": "={{ $('Webhook').item.json.body.sync_attempt }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "31729964-acb7-4052-8684-c143d5222dd6",
+      "name": "Callback - Update Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        128,
+        32
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-google-event-id",
+              "leftValue": "={{ $json.body.appointment.google_event_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "29eff913-bbcb-4d5c-ad41-865ed333de55",
+      "name": "Has Google Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -704,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ $('Webhook').item.json.body.appointment.google_calendar_id || '__GOOGLE_CALENDAR_ID__' }}",
+          "mode": "id"
+        },
+        "eventId": "={{\n$('Webhook').item.json.body.appointment.google_event_id\n|| ('crm__NAMESPACE__appointment' + $('Webhook').item.json.body.appointment.id)\n}}",
+        "options": {}
+      },
+      "id": "992914a3-438c-4255-aa18-2edff3aace77",
+      "name": "Google Calendar Delete",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1632,
+        640
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/appointments/' + $('Webhook').item.json.body.appointment.id + '/calendar-result' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "status",
+              "value": "synced"
+            },
+            {
+              "name": "sync_attempt",
+              "value": "={{ $('Webhook').item.json.body.sync_attempt }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "2290c248-f873-4d7e-80df-aa18f1cd87c6",
+      "name": "Callback - Cancel Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -16,
+        240
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/appointments/' + $('Webhook').item.json.body.appointment.id + '/calendar-result' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "status",
+              "value": "synced"
+            },
+            {
+              "name": "google_event_id",
+              "value": "={{ $json.body.id }}"
+            },
+            {
+              "name": "google_calendar_id",
+              "value": "__GOOGLE_CALENDAR_ID__"
+            },
+            {
+              "name": "sync_attempt",
+              "value": "={{ $('Webhook').item.json.body.sync_attempt }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "51d900c2-6a2d-4dc6-aacc-101c38a279ad",
+      "name": "Callback - Create Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        432,
+        -560
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/__GOOGLE_CALENDAR_ID__/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n    id: 'crm__NAMESPACE__appointment' + $json.body.appointment.id,\n\n    summary: 'CRM Appointment - ' \n        + $json.body.appointment.lead_name,\n\n    description:\n        'Lead ID: ' + $json.body.appointment.lead_id\n        + '\\nEmployee ID: ' + $json.body.appointment.employee_id\n        + '\\nAppointment ID: ' + $json.body.appointment.id\n        + '\\nNotes: ' + ($json.body.appointment.notes || ''),\n\n    start: {\n        dateTime: $json.body.appointment.scheduled_start\n    },\n\n    end: {\n        dateTime: $json.body.appointment.scheduled_end\n    },\n\n    extendedProperties: {\n        private: {\n            crm_appointment_id: String($json.body.appointment.id)\n        }\n    }\n}\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -528,
+        -144
+      ],
+      "id": "e8b2a549-149c-47c7-9f60-d8b4d277d02c",
+      "name": "Google Calendar Create",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.statusCode >= 200 && $json.statusCode < 300 }}",
+                    "rightValue": "{{ $json.statusCode >= 200 && $json.statusCode < 300 }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "id": "e6af9972-eea7-42d9-8358-79bfa3f7d53f"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SUCCESS"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "522543e3-648c-46a3-8907-18cf78d75e84",
+                    "leftValue": "={{ $json.statusCode }}",
+                    "rightValue": 409,
+                    "operator": {
+                      "type": "number",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ALREADY_EXISTS"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "d3871c0b-43af-4d10-9c1d-e7e8f599bcab",
+                    "leftValue": "={{ !($json.statusCode >= 200 && $json.statusCode < 300) && $json.statusCode !== 409 }}",
+                    "rightValue": " Other",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FAILED"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -272,
+        -304
+      ],
+      "id": "89e7952a-9c68-4d85-9c0a-c0ff32c9e8b5",
+      "name": "Check Calendar Create Result"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://www.googleapis.com/calendar/v3/calendars/' + '__GOOGLE_CALENDAR_ID__/events/crm__NAMESPACE__appointment' + $('Webhook').item.json.body.appointment.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        80,
+        -288
+      ],
+      "id": "40d2233c-199c-42ba-b9f0-4d38c135d79f",
+      "name": "Get Existing Calendar Event",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "96b4fcac-c6bf-4b88-a6dd-ab267a83077f",
+              "leftValue": "={{ $json.statusCode === 200 && $json.body.status !== 'cancelled' && $json.body.extendedProperties?.private?.crm_appointment_id === String($('Webhook').item.json.body.appointment.id) && Date.parse($json.body.start?.dateTime) === Date.parse($('Webhook').item.json.body.appointment.scheduled_start) && Date.parse($json.body.end?.dateTime) === Date.parse($('Webhook').item.json.body.appointment.scheduled_end) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        320,
+        -320
+      ],
+      "id": "accde3f4-76d3-42a1-bd77-0eede13138a6",
+      "name": "Verify Existing Event"
+    },
+    {
+      "parameters": {
+        "url": "={{\n'https://www.googleapis.com/calendar/v3/calendars/'\n+ encodeURIComponent(\n    $('Webhook').item.json.body.appointment.google_calendar_id\n    || '__GOOGLE_CALENDAR_ID__'\n)\n+ '/events/crm__NAMESPACE__appointment'\n+ $('Webhook').item.json.body.appointment.id\n}}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -448,
+        880
+      ],
+      "id": "c60996a3-69eb-4bab-8416-949dfc0cbbbb",
+      "name": "Find Missing Calendar Event",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "bbd84c9a-b828-4fcf-b4eb-a55b1e790a78",
+              "leftValue": "={{ $json.statusCode === 200 && $json.body?.status !== 'cancelled' && $json.body?.id ===     'crm__NAMESPACE__appointment' + $('Webhook').item.json.body.appointment.id && $json.body?.extendedProperties?.private?.crm_appointment_id     === String($('Webhook').item.json.body.appointment.id) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -48,
+        864
+      ],
+      "id": "fd7324e2-c772-4400-8f0a-2d30690fe474",
+      "name": "Verify Event Before Cancel"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(     $('Webhook').item.json.body.appointment.google_calendar_id     || '__GOOGLE_CALENDAR_ID__' ) + '/events/' + encodeURIComponent(     $('Webhook').item.json.body.appointment.google_event_id     || ('crm__NAMESPACE__appointment' + $('Webhook').item.json.body.appointment.id) ) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -528,
+        448
+      ],
+      "id": "4cdd50a4-f3f6-4a86-8a62-3b3b587efe4a",
+      "name": "Google Calendar Delete Request",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "__CALENDAR_CREDENTIAL_ID__",
+          "name": "googleCalendarOAuth2Api"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0fd3c947-3f3b-4956-b433-378ced06d915",
+              "leftValue": "={{ ($json.statusCode >= 200 && $json.statusCode < 300) || (     $json.statusCode === 410     && $json.body?.error?.errors?.some(         error => error.reason === 'deleted'     ) ) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -304,
+        352
+      ],
+      "id": "faa7f4d2-9eb7-4c1a-98e0-4307c65a5649",
+      "name": "Check Calendar Delete Result"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ '__CRM_BASE_URL__/integrations/n8n/appointments/' + $('Incoming Webhook').item.json.body.appointment.id + '/claim-sync' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "event_id",
+              "value": "={{ $('Incoming Webhook').item.json.body.event_id }}"
+            },
+            {
+              "name": "sync_attempt",
+              "value": "={{ $('Incoming Webhook').item.json.body.sync_attempt }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        0
+      ],
+      "id": "claim-calendar-sync",
+      "name": "Claim Calendar Sync",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__HEADER_CREDENTIAL_ID__",
+          "name": "httpHeaderAuth"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "calendar-claimed",
+      "name": "Calendar Claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f99f7207-fbaa-4af2-ad95-02f0c7bdf66c",
+              "leftValue": "={{ $json.claimed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Webhook",
+      "id": "canonical-calendar-event",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        400,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ {body: $json.event} }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Route Appointment Event": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar Create",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Calendar Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Google Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create an event": {
+      "main": [
+        [],
+        []
+      ]
+    },
+    "Google Calendar Update": {
+      "main": [
+        [
+          {
+            "node": "Callback - Update Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Google Event?": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar Delete Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Missing Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar Delete": {
+      "main": [
+        [],
+        []
+      ]
+    },
+    "Google Calendar Create": {
+      "main": [
+        [
+          {
+            "node": "Check Calendar Create Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Calendar Create Result": {
+      "main": [
+        [
+          {
+            "node": "Callback - Create Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Existing Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Verify Existing Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Existing Event": {
+      "main": [
+        [
+          {
+            "node": "Callback - Create Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Missing Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Verify Event Before Cancel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Event Before Cancel": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar Delete Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar Delete Request": {
+      "main": [
+        [
+          {
+            "node": "Check Calendar Delete Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Calendar Delete Result": {
+      "main": [
+        [
+          {
+            "node": "Callback - Cancel Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback - Calendar Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incoming Webhook": {
+      "main": [
+        [
+          {
+            "node": "Claim Calendar Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Calendar Sync": {
+      "main": [
+        [
+          {
+            "node": "Calendar Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar Claimed?": {
+      "main": [
+        [
+          {
+            "node": "Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Route Appointment Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}

@@ -1,0 +1,63 @@
+services:
+  redis:
+    image: redis:8-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ["/bin/sh", "-c", 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory 128mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"']
+    volumes: ["crm_redis:/data"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+    build: .
+    image: ${CRM_IMAGE:-crm-api:runtime}
+    env_file: ${CRM_ENV_FILE:-.env.runtime}
+    ports: ["${CRM_BIND_ADDRESS:-127.0.0.1}:${CRM_PORT:-18001}:8000"]
+    volumes: ["crm_monitor:/monitor-state:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+  monitor:
+    image: ${CRM_IMAGE:-crm-api:runtime}
+    command: ["python", "-m", "app.operations_monitor"]
+    environment:
+      MONITOR_TARGETS_JSON: ${MONITOR_TARGETS_JSON:?Set MONITOR_TARGETS_JSON}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-30}
+      BACKUP_STATUS_PATH: /backup-status/status.json
+    volumes: ["crm_monitor:/monitor-state", "./data/backup-status:/backup-status:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      api: {condition: service_started}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,datetime; d=json.load(open('/monitor-state/status.json')); age=(datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(d['checked_at'])).total_seconds(); assert 0 <= age <= 180"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+volumes:
+  crm_monitor:
+  crm_redis:

@@ -1,0 +1,28 @@
+{
+  "id": "crmIntegrationEcho",
+  "name": "CRM isolated contract echo",
+  "active": false,
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "crm-integration-echo",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crm-integration-echo",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {},
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

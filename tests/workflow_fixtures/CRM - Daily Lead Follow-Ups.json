@@ -1,0 +1,236 @@
+{
+  "name": "REVIEW - CRM - Daily Lead Follow-Ups",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -576,
+        -160
+      ],
+      "id": "bb590f8b-9949-4d00-a27f-72cdba2a98ef",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "http://host.docker.internal:18000/integrations/n8n/follow-ups/due",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -352,
+        -160
+      ],
+      "id": "71aad98b-b8ed-4236-8a14-8ee3f1fe555e",
+      "name": "Get Due Follow-Ups"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        -128,
+        -160
+      ],
+      "id": "5d4b9c84-c1b4-42af-b61f-dd045fe5f3e2",
+      "name": "Split Due Leads"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        112,
+        -160
+      ],
+      "id": "fb0037df-42f6-4efe-8c3c-63ff6c827039",
+      "name": "Loop Due Leads"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a short professional sales follow-up email.\n\nLead name:\n{{ $json.full_name }}\n\nCompany:\n{{ $json.company_name || 'N/A' }}\n\nCRM status:\n{{ $json.status }}\n\nReturn valid JSON only:\n\n{\n  \"subject\": \"...\",\n  \"body\": \"...\"\n}\n\nDo not invent prices, commitments, discounts, or product facts.",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        336,
+        -96
+      ],
+      "id": "28b2893a-87ee-47e6-a3df-94ba32ded3a9",
+      "name": "Generate Follow-Up Draft1"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        384,
+        160
+      ],
+      "id": "1bd0a4e2-297c-4ad9-9d53-c28e7bf2074b",
+      "name": "Google Gemini Chat Model1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://host.docker.internal:18000/integrations/n8n/follow-ups/' + $('Loop Due Leads').item.json.lead_id + '/prepare' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "subject",
+              "value": "={{ $json.subject }}"
+            },
+            {
+              "name": "body",
+              "value": "={{ $json.body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        640,
+        -144
+      ],
+      "id": "b16d312a-048a-4724-b09e-f9719316a65c",
+      "name": "Prepare Draft"
+    },
+    {
+      "id": "78cc6c04-32e8-4b73-ba4d-93343e41ccd6",
+      "name": "Validate Follow-Up Draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const raw = $json.text;\nif (typeof raw !== 'string') throw new Error('Missing draft text');\nconst cleaned = raw.trim().replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '');\nconst draft = JSON.parse(cleaned);\nif (!draft || typeof draft.subject !== 'string' || typeof draft.body !== 'string' || !draft.subject.trim() || !draft.body.trim()) throw new Error('Draft requires nonempty subject and body');\nif (draft.subject.length > 500 || draft.body.length > 20000) throw new Error('Draft exceeds size limits');\nreturn {json: {subject: draft.subject.trim(), body: draft.body.trim()}};"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Due Follow-Ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Due Follow-Ups": {
+      "main": [
+        [
+          {
+            "node": "Split Due Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Due Leads": {
+      "main": [
+        [
+          {
+            "node": "Loop Due Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Due Leads": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Generate Follow-Up Draft1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Follow-Up Draft1": {
+      "main": [
+        [
+          {
+            "node": "Validate Follow-Up Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Generate Follow-Up Draft1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Draft": {
+      "main": [
+        [
+          {
+            "node": "Loop Due Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Follow-Up Draft": {
+      "main": [
+        [
+          {
+            "node": "Prepare Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": []
+}
