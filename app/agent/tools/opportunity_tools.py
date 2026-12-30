@@ -20,6 +20,18 @@ def search_opportunities(
     **kwargs,
 ) -> dict:
     arguments = SearchOpportunitiesArguments(**kwargs)
+    if bool(arguments.product) != bool(arguments.account):
+        # A bare name ("deals with Cancity") may be a company or a product; use the reading that finds something.
+        found = lambda **names: service.count_opportunities(
+            deal_stage=arguments.deal_stage,
+            sales_agent=arguments.sales_agent,
+            **names,
+        )
+        swapped = {"product": arguments.account, "account": arguments.product}
+        if not found(product=arguments.product, account=arguments.account) and found(
+            **swapped
+        ):
+            arguments = arguments.model_copy(update=swapped)
     opportunities = service.list_opportunities(
         deal_stage=arguments.deal_stage,
         product=arguments.product,
@@ -50,6 +62,19 @@ def get_opportunity_details(
     arguments = GetOpportunityArguments(**kwargs)
     return service.get_opportunity_details(
         external_id=arguments.external_id,
+    )
+
+
+def update_opportunity_stage(
+    service: OpportunityService,
+    external_id: str,
+    deal_stage: str,
+    close_value=None,
+) -> dict:
+    return service.change_stage(
+        external_id=external_id,
+        deal_stage=deal_stage,
+        close_value=close_value,
     )
 
 

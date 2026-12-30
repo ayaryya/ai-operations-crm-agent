@@ -27,10 +27,13 @@ from app.services.auth_service import (
 )
 from app.models.user import UserModel
 from app.schemas.auth import (
+    ChangePasswordRequest,
     CurrentUserResponse,
     LoginRequest,
     TokenResponse,
 )
+from app.routers.users import run_user_action
+from app.services.user_service import UserService
 from app.security.auth_dependencies import (
     get_current_user,
 )
@@ -78,6 +81,7 @@ def login(
     http_request.state.audit_actor = f"user:{user.id}"
     access_token = create_access_token(
         user_id=user.id,
+        password_hash=user.password_hash,
     )
     return {
         "access_token": access_token,
@@ -98,4 +102,33 @@ def get_me(
         "role": current_user.role.value,
         "is_active": current_user.is_active,
         "employee_id": current_user.employee_id,
+    }
+
+
+@router.post(
+    "/password",
+    response_model=TokenResponse,
+)
+def change_password(
+    request: ChangePasswordRequest,
+    current_user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Ends the account's other sessions; the new token keeps this one open."""
+    service = UserService(
+        UserRepository(db),
+        PasswordHasher(),
+        current_user,
+    )
+    user = run_user_action(
+        service.change_own_password,
+        request.current_password,
+        request.new_password,
+    )
+    return {
+        "access_token": create_access_token(
+            user_id=user.id,
+            password_hash=user.password_hash,
+        ),
+        "token_type": "bearer",
     }

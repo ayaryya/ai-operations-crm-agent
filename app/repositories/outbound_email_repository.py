@@ -7,9 +7,14 @@ from app.models.outbound_email import (
     OutboundEmailModel,
     OutboundEmailStatus,
 )
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from datetime import timedelta
 from app.models.lead import LeadModel
+from app.services.follow_up_helpers import (
+    build_follow_up_idempotency_key,
+)
+
+FOLLOW_UP_INTERVAL = timedelta(days=3)
 
 
 class EmailStateConflict(ValueError):
@@ -37,6 +42,43 @@ class OutboundEmailRepository:
             email_id,
         )
 
+    def list_page(
+        self,
+        *,
+        status=None,
+        include_archived=False,
+        only_user_id=None,
+        only_employee_id=None,
+        limit=25,
+        offset=0,
+    ):
+        """Newest first, as (email, lead name) rows plus the total. only_user_id limits it to that agent's leads."""
+        conditions = []
+        if status is not None:
+            conditions.append(OutboundEmailModel.status == status)
+        if not include_archived:
+            conditions.append(OutboundEmailModel.automation_archived_at.is_(None))
+        if only_user_id is not None:
+            mine = LeadModel.created_by_user_id == only_user_id
+            if only_employee_id is not None:
+                mine = or_(mine, LeadModel.assigned_employee_id == only_employee_id)
+            conditions.append(mine)
+        rows = self.db.execute(
+            select(OutboundEmailModel, LeadModel.full_name)
+            .join(LeadModel, LeadModel.id == OutboundEmailModel.lead_id)
+            .where(*conditions)
+            .order_by(OutboundEmailModel.id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        total = self.db.scalar(
+            select(func.count())
+            .select_from(OutboundEmailModel)
+            .join(LeadModel, LeadModel.id == OutboundEmailModel.lead_id)
+            .where(*conditions)
+        )
+        return rows, total
+
     def create_pending(
         self,
         *,
@@ -60,10 +102,32 @@ class OutboundEmailRepository:
         self.db.refresh(email)
         return email
 
-    def _transition(self, email, expected, target, **values):
+    def _postpone_follow_up(self, *, email, now):
+        # An undelivered draft still owns its due date, which would block the lead forever.
+        # Skip leads whose date was changed after this draft was prepared.
+        due = self.db.scalar(
+            select(LeadModel.next_follow_up_at).where(LeadModel.id == email.lead_id)
+        )
+        if email.idempotency_key is None or due is None:
+            return
+        if email.idempotency_key != build_follow_up_idempotency_key(
+            lead_id=email.lead_id, next_follow_up_at=due
+        ):
+            return
+        self.db.execute(
+            update(LeadModel)
+            .where(LeadModel.id == email.lead_id, LeadModel.next_follow_up_at == due)
+            .values(next_follow_up_at=now + FOLLOW_UP_INTERVAL)
+            .execution_options(synchronize_session=False)
+        )
+
+    def _transition(
+        self, email, expected, target, postpone_follow_up=False, seen=None, **values
+    ):
         statement = (
             update(OutboundEmailModel)
             .where(
+                *([OutboundEmailModel.updated_at == seen] if seen is not None else []),
                 OutboundEmailModel.id == email.id,
                 OutboundEmailModel.automation_archived_at.is_(None),
                 OutboundEmailModel.status == expected,
@@ -75,6 +139,8 @@ class OutboundEmailRepository:
             changed = self.db.execute(statement).rowcount
             if changed != 1:
                 raise EmailStateConflict("Email state changed; reload before retrying.")
+            if postpone_follow_up:
+                self._postpone_follow_up(email=email, now=datetime.now(timezone.utc))
             self.db.commit()
         except Exception:
             self.db.rollback()
@@ -82,11 +148,22 @@ class OutboundEmailRepository:
         self.db.refresh(email)
         return email
 
-    def approve(self, *, email, approved_by_user_id):
+    def edit_pending(self, *, email, subject, body):
+        return self._transition(
+            email,
+            OutboundEmailStatus.PENDING_APPROVAL,
+            OutboundEmailStatus.PENDING_APPROVAL,
+            subject=subject,
+            body=body,
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    def approve(self, *, email, approved_by_user_id, seen=None):
         return self._transition(
             email,
             OutboundEmailStatus.PENDING_APPROVAL,
             OutboundEmailStatus.APPROVED,
+            seen=seen,
             approved_by_user_id=approved_by_user_id,
             approved_at=datetime.now(timezone.utc),
         )
@@ -170,9 +247,12 @@ class OutboundEmailRepository:
                     update(LeadModel)
                     .where(LeadModel.id == email.lead_id)
                     .values(
-                        last_contacted_at=now, next_follow_up_at=now + timedelta(days=3)
+                        last_contacted_at=now,
+                        next_follow_up_at=now + FOLLOW_UP_INTERVAL,
                     )
                 )
+            elif changed:
+                self._postpone_follow_up(email=email, now=now)
             self.db.commit()
         except Exception:
             self.db.rollback()
@@ -206,7 +286,10 @@ class OutboundEmailRepository:
 
     def reject(self, *, email):
         return self._transition(
-            email, OutboundEmailStatus.PENDING_APPROVAL, OutboundEmailStatus.REJECTED
+            email,
+            OutboundEmailStatus.PENDING_APPROVAL,
+            OutboundEmailStatus.REJECTED,
+            postpone_follow_up=True,
         )
 
     def get_by_idempotency_key(

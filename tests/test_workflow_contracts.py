@@ -34,6 +34,18 @@ def test_calendar_cancel_has_complete_success_and_error_paths():
     ]
 
 
+def test_calendar_event_keeps_its_notes_when_the_appointment_moves():
+    template = FIXTURES.parents[1] / "n8n" / "templates" / "crm-appointment.json"
+    data = nodes(json.loads(template.read_text(encoding="utf-8-sig")))
+    assert (
+        "appointment.notes" in data["Google Calendar Create"]["parameters"]["jsonBody"]
+    )
+    assert (
+        "appointment.notes"
+        in data["Google Calendar Update"]["parameters"]["updateFields"]["description"]
+    )
+
+
 def test_gmail_is_reachable_only_after_durable_claim():
     data = workflow("CRM - Send Email")
     assert targets(data, "Webhook") == ["Claim Approved Email"]
@@ -46,11 +58,120 @@ def test_gmail_is_reachable_only_after_durable_claim():
         assert "$('Claim Approved Email')" in gmail["parameters"][key]
 
 
+def test_emails_keep_their_lines_and_carry_no_n8n_signature():
+    template = FIXTURES.parents[1] / "n8n" / "templates" / "CRM - Send Email.json"
+    gmail = nodes(json.loads(template.read_text(encoding="utf-8-sig")))[
+        "Send Email - Gmail"
+    ]["parameters"]
+    assert gmail["emailType"] == "text"
+    assert gmail["options"]["appendAttribution"] is False
+
+
 def test_follow_up_advances_loop_only_after_preparing_draft():
     data = workflow("CRM - Daily Lead Follow-Ups")
     assert targets(data, "Generate Follow-Up Draft1") == ["Validate Follow-Up Draft"]
     assert targets(data, "Validate Follow-Up Draft") == ["Prepare Draft"]
     assert targets(data, "Prepare Draft") == ["Loop Due Leads"]
+
+
+def run_draft_node(code, raw, lead=None):
+    lead = lead or {"full_name": "Mona Adel", "sender_name": "Sara Ali"}
+    harness = (
+        "const lead="
+        + json.dumps(lead)
+        + "; const result = new Function('$json','$',"
+        + json.dumps(code)
+        + ")({text:"
+        + json.dumps(raw)
+        + "},()=>({item:{json:lead}})); console.log(JSON.stringify(result));"
+    )
+    return subprocess.run(
+        ["node", "-e", harness],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=10,
+    )
+
+
+FALLBACK = "I hope you are doing well. I am following up"
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        (
+            "Just checking in. We would be glad to set up a call.",
+            "Just checking in. We would be glad to set up a call.",
+        ),
+        ("I wanted to follow up on the opportunity we discussed.", FALLBACK),
+        ("I am following up on our recent conversation.", FALLBACK),
+        ("Following up on your recent inquiry.", FALLBACK),
+        (
+            "Dear [Recipient's Name],\n\nJust checking in.\n\nBest regards,\n[Your Full Name]\n[Your Position]",
+            "Just checking in.",
+        ),
+        ("Hello Mona!\nJust checking in.\nThank you,\nJohn Smith", "Just checking in."),
+        (
+            "Dear Dr. Mona Adel, just checking in. Best regards, John",
+            "Just checking in.",
+        ),
+        (
+            "Thank you for your time last week.\n\nShall we talk?",
+            "Thank you for your time last week.\n\nShall we talk?",
+        ),
+        ("I am [Your Name] from {company}.", FALLBACK),
+        ("Hope all is well at N/A.", FALLBACK),
+        ("Dear Mona,", FALLBACK),
+    ],
+)
+def test_follow_up_draft_uses_crm_names_and_has_no_blanks(body, expected):
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to execute n8n Code node fixture")
+    code = nodes(workflow("CRM - Daily Lead Follow-Ups"))["Validate Follow-Up Draft"][
+        "parameters"
+    ]["jsCode"]
+    result = run_draft_node(code, json.dumps({"subject": "Hello [Name]", "body": body}))
+    assert result.returncode == 0, result.stderr
+    draft = json.loads(result.stdout)["json"]
+    assert draft["subject"] == "Following up"
+    assert draft["body"].startswith("Dear Mona Adel,\n\n" + expected)
+    assert draft["body"].endswith("\n\nBest regards,\nSara Ali")
+    assert not set("[]{}") & set(draft["body"]) and "John" not in draft["body"]
+
+
+def test_follow_up_without_a_known_sender_has_no_blank_signature():
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to execute n8n Code node fixture")
+    code = nodes(workflow("CRM - Daily Lead Follow-Ups"))["Validate Follow-Up Draft"][
+        "parameters"
+    ]["jsCode"]
+    result = run_draft_node(
+        code,
+        json.dumps({"subject": "Hi", "body": "Checking in."}),
+        {"full_name": "منى  عادل\n", "sender_name": None},
+    )
+    assert (
+        json.loads(result.stdout)["json"]["body"]
+        == "Dear منى عادل,\n\nChecking in.\n\nBest regards"
+    )
+
+
+def test_follow_up_fixture_matches_the_deployed_template():
+    template = json.loads(
+        (
+            Path(__file__).parents[1] / "n8n/templates/CRM - Daily Lead Follow-Ups.json"
+        ).read_text(encoding="utf-8-sig")
+    )
+    fixture = workflow("CRM - Daily Lead Follow-Ups")
+    assert (
+        nodes(template)["Validate Follow-Up Draft"]["parameters"]
+        == nodes(fixture)["Validate Follow-Up Draft"]["parameters"]
+    )
+    assert (
+        nodes(template)["Generate Follow-Up Draft1"]["parameters"]
+        == nodes(fixture)["Generate Follow-Up Draft1"]["parameters"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -69,16 +190,7 @@ def test_follow_up_validation_executes(raw, valid):
     code = nodes(workflow("CRM - Daily Lead Follow-Ups"))["Validate Follow-Up Draft"][
         "parameters"
     ]["jsCode"]
-    harness = (
-        "const result = new Function('$json',"
-        + json.dumps(code)
-        + ")({text:"
-        + json.dumps(raw)
-        + "}); console.log(JSON.stringify(result));"
-    )
-    result = subprocess.run(
-        ["node", "-e", harness], capture_output=True, text=True, timeout=10
-    )
+    result = run_draft_node(code, raw)
     assert (result.returncode == 0) == valid
     if valid:
         assert json.loads(result.stdout)["json"]["subject"] == "Hello"

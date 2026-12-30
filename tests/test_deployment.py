@@ -1,3 +1,4 @@
+from pathlib import Path
 import pytest
 from app.config import validate_runtime_config
 
@@ -26,3 +27,13 @@ def test_ollama_uses_deployment_configuration(monkeypatch):
     client = OllamaClient()
     assert client.base_url == "http://model-service:11434"
     assert client.model == "test-model"
+
+
+def test_staging_gives_schema_owner_credentials_to_migrations_only():
+    compose = (Path(__file__).resolve().parents[1] / "compose.staging.yml").read_text(
+        encoding="utf-8-sig"
+    )
+    migrate = compose.split("\n  migrate:")[1].split("\n  api:")[0]
+    api = compose.split("\n  api:")[1].split("\nvolumes:")[0]
+    assert ".env.staging.migration" in migrate
+    assert ".env.staging.migration" not in api

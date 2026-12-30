@@ -1,10 +1,8 @@
 from uuid import uuid4
 from sqlalchemy.orm import Session
 from app.models.lead import LeadStatus
-from app.models.user import (
-    UserModel,
-    UserRole,
-)
+from app.security.data_scope import get_opportunity_employee_scope
+from app.models.user import UserModel
 from app.repositories.account_repository import (
     AccountRepository,
 )
@@ -62,6 +60,7 @@ class LeadConversionService:
         lead_id: int,
         product_name: str,
         account_name: str | None = None,
+        create_account: bool = False,
     ):
         if not has_permission(
             self.current_user,
@@ -85,10 +84,8 @@ class LeadConversionService:
             if lead.assigned_employee_id is None:
                 raise LeadConversionError("Lead must be assigned before conversion.")
 
-            if (
-                self.current_user.role == UserRole.SALES_AGENT
-                and self.current_user.employee_id != lead.assigned_employee_id
-            ):
+            scope = get_opportunity_employee_scope(self.current_user, self.db)
+            if scope is not None and lead.assigned_employee_id not in scope:
                 raise LeadConversionPermissionError(
                     "You cannot convert a lead assigned to another sales agent."
                 )
@@ -106,6 +103,8 @@ class LeadConversionService:
                 account_name = account_name.strip()
                 if account_name:
                     account = self.account_repository.find_by_name(account_name)
+                    if account is None and create_account:
+                        account = self.account_repository.add(account_name)
                     if account is None:
                         raise LeadConversionAccountNotFoundError("Account not found.")
 

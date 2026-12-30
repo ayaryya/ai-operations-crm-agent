@@ -49,7 +49,9 @@ Review the four inactive outputs in a sandbox project. Bind sandbox credentials 
 
 ## Operational limits
 
-- Sales managers currently see all opportunities. Follow-up drafts assume creator user ID 1. Verify that identity before enabling scheduled follow-ups on a new database.
+- Link managers to employees and populate employees.manager_id. A manager without an employee link sees no opportunities. Managers retain organization-wide lead, appointment and email workflows. Scheduled drafts use the lead creator.
+- For local runtime, staging and production, provision a distinct read-only reporting role with [the analytics script](../scripts/provision_analytics_role.py) and set ANALYTICS_DATABASE_URL. Only admins can request SQL analytics.
+- For production, use docker compose --env-file .env.production -f compose.prod.yml. Configure MIGRATION_DATABASE_URL for the migration job and DATABASE_URL for the restricted API. For a fresh database, start the database, run migrations, provision both restricted logins, then start the API.
 - The health endpoint covers liveness. Readiness checks PostgreSQL, the expected schema revision and configured rate limiting. Neither proves Google delivery.
 - Backups need separate storage, restore drills and protection of the n8n encryption key. The repository excludes dumps and credentials.
 - Before public exposure configure HTTPS, proxy handling, independent secrets, restricted database grants and monitoring. The local concurrency check is not a production capacity benchmark.

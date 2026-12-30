@@ -27,7 +27,12 @@ services:
   migrate:
     build: .
     image: crm-api:staging
-    env_file: .env.staging
+    # Migrations need the schema owner; the API's DATABASE_URL is a restricted login.
+    # Alembic prefers MIGRATION_DATABASE_URL. Never add this file to the api service.
+    env_file:
+      - .env.staging
+      - path: .env.staging.migration
+        required: false
     command: ["alembic", "upgrade", "head"]
     depends_on:
       db: {condition: service_healthy}

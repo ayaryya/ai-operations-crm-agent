@@ -22,12 +22,16 @@ class OllamaClient:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            # The planner's instructions alone nearly fill the default 4096; a long message would push some out.
+            "options": {"num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "8192"))},
         }
 
         if os.getenv("OLLAMA_THINK") is not None:
             payload["think"] = os.environ["OLLAMA_THINK"].lower() == "true"
         if format is not None:
             payload["format"] = format
+            # Structured decisions (tool choice, SQL) must be repeatable, not creative.
+            payload["options"]["temperature"] = 0
 
         response = httpx.post(
             f"{self.base_url}/api/chat",

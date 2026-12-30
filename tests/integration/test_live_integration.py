@@ -392,7 +392,9 @@ def test_human_email_approval_callbacks_and_bounded_read_load(pg, monkeypatch):
             yield session
 
     app.dependency_overrides[get_db] = database
-    headers = {"Authorization": "Bearer " + create_access_token(user.id)}
+    headers = {
+        "Authorization": "Bearer " + create_access_token(user.id, user.password_hash)
+    }
     internal = {"X-Internal-Secret": "integration-only-secret"}
     try:
         with TestClient(app) as client:
@@ -523,3 +525,244 @@ def test_email_transport_uncertainty_is_not_automatically_resent(pg, monkeypatch
     with pytest.raises(N8NIntegrationError):
         asyncio.run(service.dispatch(email_id=email.id))
     assert client.send_email_requested.await_count == 1
+
+
+def test_appointment_pages_book_move_and_cancel(pg, echo_responses, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.database import get_db
+    from app.security.tokens import create_access_token
+
+    db, employee, user, lead = pg
+
+    def database():
+        with Session(db.get_bind()) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = database
+    headers = {
+        "Authorization": "Bearer " + create_access_token(user.id, user.password_hash)
+    }
+    start = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+    times = lambda hours: {
+        "scheduled_start": (start + timedelta(hours=hours)).isoformat(),
+        "scheduled_end": (start + timedelta(hours=hours, minutes=30)).isoformat(),
+    }
+    try:
+        with TestClient(app) as client:
+            post = lambda path, body=None: client.post(path, json=body, headers=headers)
+            item = lambda: client.get("/appointments", headers=headers).json()["items"][
+                0
+            ]
+
+            def finish_sync(operation):
+                payload = next(
+                    r["body"]
+                    for r in reversed(echo_responses)
+                    if f"calendar-{operation}" in str(r["body"].get("event_id"))
+                )
+                body = CalendarSyncResultRequest(
+                    event_id=payload["event_id"],
+                    sync_attempt=payload["sync_attempt"],
+                    status="synced",
+                    google_event_id="page-event",
+                    google_calendar_id="page-calendar",
+                )
+                with Session(db.get_bind()) as session:
+                    asyncio.run(calendar_sync_result(item()["id"], body, session, None))
+
+            assert (
+                client.post(
+                    "/appointments", json={"lead_id": lead.id, **times(0)}
+                ).status_code
+                == 401
+            )
+            assert (
+                post("/appointments", {"lead_id": 999, **times(0)}).status_code == 404
+            )
+            assert (
+                post(
+                    "/appointments",
+                    {
+                        "lead_id": lead.id,
+                        "scheduled_start": "2026-01-01T10:00",
+                        "scheduled_end": "2026-01-01T11:00",
+                    },
+                ).status_code
+                == 422
+            )
+            booked = post(
+                "/appointments", {"lead_id": lead.id, "notes": "Page", **times(0)}
+            )
+            assert (
+                booked.status_code == 201 and booked.json()["calendar_started"] is True
+            )
+            assert (
+                post("/appointments", {"lead_id": lead.id, **times(0)}).status_code
+                == 409
+            )
+            path = f"/appointments/{booked.json()['id']}"
+            assert (
+                item()["can_change"] is False
+                and item()["employee_name"] == employee.name
+            )
+            assert (
+                post(path + "/cancel").status_code == 409
+            )  # the calendar has not answered yet
+            finish_sync("create")
+            assert item()["can_change"] is True
+            assert (
+                post(path + "/reschedule", {**times(-240), "notes": None}).status_code
+                == 400
+            )
+            assert (
+                post(path + "/reschedule", {**times(3), "notes": ""}).json()[
+                    "calendar_started"
+                ]
+                is True
+            )
+            assert item()["notes"] is None and datetime.fromisoformat(
+                item()["scheduled_start"]
+            ) == start + timedelta(hours=3)
+            finish_sync("update")
+            assert post(path + "/cancel").json()["status"] == "cancelled"
+            assert item()["can_change"] is False
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_deal_and_draft_changes_on_postgres(pg):
+    from decimal import Decimal
+    from app.models.opportunity import OpportunityModel
+    from app.models.product import ProductModel
+    from app.repositories.opportunity_repository import OpportunityRepository
+    from app.repositories.outbound_email_repository import EmailStateConflict
+    from app.services.opportunity_service import (
+        OpportunityService,
+        OpportunityStageError,
+    )
+
+    db, employee, user, lead = pg
+    product = ProductModel(name="Integration product", sales_price=10)
+    db.add(product)
+    db.flush()
+    db.add(
+        OpportunityModel(
+            external_id="RACE",
+            employee_id=employee.id,
+            product_id=product.id,
+            deal_stage="Engaging",
+        )
+    )
+    db.commit()
+
+    def close(stage):
+        with Session(db.get_bind()) as session:
+            try:
+                service = OpportunityService(
+                    OpportunityRepository(session), session.get(UserModel, user.id)
+                )
+                return service.change_stage(
+                    external_id="RACE", deal_stage=stage, close_value=70
+                )["deal_stage"]
+            except OpportunityStageError:
+                return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(close, ["Won", "Lost"] * 6))
+    assert len([r for r in results if r]) == 1
+    deal = OpportunityService(OpportunityRepository(db), user).get_opportunity_details(
+        "RACE"
+    )
+    assert deal["close_value"] == (Decimal(70) if deal["deal_stage"] == "Won" else 0)
+    repo = OutboundEmailRepository(db)
+    email = repo.create_pending(
+        lead_id=lead.id,
+        recipient_email=lead.email,
+        subject="One",
+        body="One",
+        created_by_user_id=user.id,
+    )
+    seen = email.updated_at
+    with Session(db.get_bind()) as session:
+        other = OutboundEmailRepository(session)
+        other.edit_pending(email=other.get_by_id(email.id), subject="Two", body="Two")
+    with pytest.raises(EmailStateConflict):
+        repo.approve(email=email, approved_by_user_id=user.id, seen=seen)
+    db.refresh(email)
+    assert (
+        repo.approve(
+            email=email, approved_by_user_id=user.id, seen=email.updated_at
+        ).subject
+        == "Two"
+    )
+
+
+def test_home_page_queries_run_on_postgres(pg):
+    from types import SimpleNamespace
+    from app.models.opportunity import OpportunityModel
+    from app.models.product import ProductModel
+    from app.services.dashboard_service import build_dashboard
+    from app.services.lead_service import LeadService
+    from app.services.user_service import UserService
+    from app.repositories.user_repository import UserRepository
+
+    db, employee, user, lead = pg
+    product = ProductModel(name="Home product", sales_price=10)
+    db.add(product)
+    db.flush()
+    db.add(
+        OpportunityModel(
+            external_id="HOME",
+            employee_id=employee.id,
+            product_id=product.id,
+            deal_stage="Won",
+            close_date=datetime.now(timezone.utc).date(),
+            close_value=12.5,
+        )
+    )
+    db.commit()
+    new_appointment(*pg)
+    agent = SimpleNamespace(
+        id=user.id, role=UserRole.SALES_AGENT, employee_id=employee.id
+    )
+    for viewer in (user, agent):
+        data = build_dashboard(db, viewer)
+        assert (
+            data["deals"]["won_value_this_month"] == 12.5
+            and data["counts"]["appointments_to_close"] == 0
+        )
+    email = OutboundEmailRepository(db).create_pending(
+        lead_id=lead.id,
+        recipient_email=lead.email,
+        subject="One",
+        body="One",
+        created_by_user_id=user.id,
+    )
+    LeadService(LeadRepository(db), None, user).update_details(
+        lead_id=lead.id, email="corrected@example.invalid"
+    )
+    db.refresh(email)
+    assert email.recipient_email == "corrected@example.invalid"
+    row = UserService(UserRepository(db), None, user).list_employees()[0]
+    assert (row["open_leads"], row["upcoming_appointments"]) == (1, 1)
+
+
+def test_parallel_confirmations_have_one_winner():
+    from concurrent.futures import ThreadPoolExecutor
+    from redis import Redis
+    from fastapi import HTTPException
+    from app.security.proposals import proposal
+
+    with Redis(host="127.0.0.1", port=16379, socket_timeout=2) as client:
+        token = proposal(42, {}, client)
+
+        def consume(_):
+            try:
+                proposal(42, {}, client, token)
+                return True
+            except HTTPException as exc:
+                assert exc.status_code == 409
+                return False
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert sum(pool.map(consume, range(16))) == 1

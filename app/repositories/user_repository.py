@@ -1,5 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.models.employee import EmployeeModel
 from app.models.user import UserModel
 
 
@@ -23,6 +24,15 @@ class UserRepository:
     ) -> UserModel | None:
         statement = select(UserModel).where(UserModel.id == user_id)
         return self.db.scalar(statement)
+
+    def list_with_employees(
+        self,
+    ) -> list:
+        return self.db.execute(
+            select(UserModel, EmployeeModel.name)
+            .outerjoin(EmployeeModel, EmployeeModel.id == UserModel.employee_id)
+            .order_by(UserModel.id)
+        ).all()
 
     def create(
         self,

@@ -4,7 +4,12 @@ from app.integrations.n8n.appointment_dispatch_service import (
 )
 from app.integrations.n8n.client import N8NIntegrationError
 from app.integrations.n8n.notification_service import NotificationAutomationService
+from app.repositories.employee_repository import EmployeeRepository
 from app.repositories.lead_repository import LeadRepository
+from app.services.lead_service import (
+    LeadAssigneeAmbiguousError,
+    LeadAssigneeNotFoundError,
+)
 from app.models.appointment import (
     AppointmentModel,
     AppointmentStatus,
@@ -251,10 +256,26 @@ def list_appointments(
 
 def check_employee_availability(
     service: AppointmentService,
-    employee_id: int,
     scheduled_start: str,
     scheduled_end: str,
+    employee_id: int | None = None,
+    employee_name: str | None = None,
+    employee_repository: EmployeeRepository | None = None,
 ) -> dict:
+
+    # A name wins over an ID: the model may guess an ID next to a name.
+    if employee_name is not None and employee_name.strip():
+        employees = employee_repository.find_by_name(employee_name.strip())
+        if not employees:
+            raise LeadAssigneeNotFoundError("Employee not found.")
+        if len(employees) > 1:
+            raise LeadAssigneeAmbiguousError(
+                "More than one employee matches this name."
+            )
+        employee_id = employees[0].id
+
+    if employee_id is None:
+        raise AppointmentValidationError("An employee name or ID is required.")
 
     return service.check_employee_availability(
         employee_id=employee_id,

@@ -12,6 +12,12 @@ from app.models.appointment import (
     CalendarSyncStatus,
     AppointmentModel,
 )
+from app.models.employee import (
+    EmployeeModel,
+)
+from app.models.user import (
+    UserModel,
+)
 from app.repositories.outbound_email_repository import (
     OutboundEmailRepository,
     EmailStateConflict,
@@ -297,6 +303,24 @@ async def email_send_result(
     }
 
 
+def follow_up_sender_name(
+    db: Session,
+    lead,
+) -> str | None:
+    """Who signs the draft: the assigned employee, else the lead creator's employee, else the configured name."""
+    creator = db.get(UserModel, lead.created_by_user_id)
+    for employee_id in (
+        lead.assigned_employee_id,
+        creator.employee_id if creator else None,
+    ):
+        employee = (
+            db.get(EmployeeModel, employee_id) if employee_id is not None else None
+        )
+        if employee is not None and employee.is_active:
+            return employee.name
+    return os.getenv("FOLLOWUP_SENDER_NAME", "").strip() or None
+
+
 @router.get("/follow-ups/due")
 def get_due_follow_ups(
     limit: int = 100,
@@ -312,34 +336,45 @@ def get_due_follow_ups(
     repository = LeadRepository(db)
     email_repository = OutboundEmailRepository(db)
     now = datetime.now(timezone.utc)
-    leads = repository.list_due_follow_ups(
-        now=now,
-        limit=limit,
-    )
 
     items = []
-    for lead in leads:
-        if lead.next_follow_up_at is None:
-            continue
-
-        idempotency_key = build_follow_up_idempotency_key(
-            lead_id=lead.id,
-            next_follow_up_at=(lead.next_follow_up_at),
+    offset = 0
+    # Already-prepared leads keep their due date, so read past them until the page is full.
+    while len(items) < limit:
+        leads = repository.list_due_follow_ups(
+            now=now,
+            limit=limit,
+            offset=offset,
         )
-        existing_email = email_repository.get_by_idempotency_key(idempotency_key)
-        if existing_email is not None:
-            continue
+        for lead in leads:
+            if lead.next_follow_up_at is None:
+                continue
 
-        items.append(
-            {
-                "lead_id": lead.id,
-                "full_name": lead.full_name,
-                "company_name": (lead.company_name),
-                "status": (lead.status.value),
-                "last_contacted_at": (lead.last_contacted_at),
-                "next_follow_up_at": (lead.next_follow_up_at),
-            }
-        )
+            idempotency_key = build_follow_up_idempotency_key(
+                lead_id=lead.id,
+                next_follow_up_at=(lead.next_follow_up_at),
+            )
+            existing_email = email_repository.get_by_idempotency_key(idempotency_key)
+            if existing_email is not None:
+                continue
+
+            items.append(
+                {
+                    "lead_id": lead.id,
+                    "full_name": lead.full_name,
+                    "company_name": (lead.company_name),
+                    "status": (lead.status.value),
+                    "sender_name": follow_up_sender_name(db, lead),
+                    "last_contacted_at": (lead.last_contacted_at),
+                    "next_follow_up_at": (lead.next_follow_up_at),
+                }
+            )
+            if len(items) == limit:
+                break
+
+        if len(leads) < limit:
+            break
+        offset += limit
 
     return {
         "count": len(items),
@@ -415,7 +450,7 @@ def prepare_follow_up(
         recipient_email=lead.email,
         subject=subject,
         body=body,
-        created_by_user_id=1,
+        created_by_user_id=lead.created_by_user_id,
         idempotency_key=(idempotency_key),
     )
 

@@ -5,7 +5,7 @@ No provider actions, messages or automatic service restarts are performed.
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
@@ -44,6 +44,17 @@ def probe_backup(path, *, now=None):
         age = ((now or datetime.now(timezone.utc)) - saved).total_seconds()
         if not 0 <= age <= 36 * 60 * 60:
             return False, "backup_stale"
+        if record.get("n8n", {}).get("status", "success") != "success":
+            return False, "n8n_backup_failed"
+        if "offsite" in record:
+            if record["offsite"].get("status") != "success":
+                return False, "offsite_backup_failed"
+            uploaded = record["offsite"].get("last_uploaded_at")
+            # One missed evening is tolerated; after that the copies are not really off this computer.
+            if not uploaded or (
+                now or datetime.now(timezone.utc)
+            ) - datetime.fromisoformat(uploaded) > timedelta(hours=60):
+                return False, "offsite_not_uploaded"
         return True, "recent_verified_local_backup"
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False, "backup_status_unavailable"

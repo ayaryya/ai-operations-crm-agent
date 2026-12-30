@@ -1,9 +1,12 @@
+from app.security.proposals import proposal
+from starlette.concurrency import run_in_threadpool
+from fastapi import Request
 from fastapi import (
     APIRouter,
     Depends,
 )
 from sqlalchemy.orm import Session
-from app.agent.crm_agent import CRMAgent
+from app.agent.crm_agent import AgentDecision, CRMAgent
 from app.agent.crm_tool_executor import (
     CRMToolExecutor,
 )
@@ -27,7 +30,7 @@ from app.agent.tools.sql_analytics_tool import (
     SQLAnalyticsTool,
 )
 from app.database import (
-    engine,
+    analytics_engine,
     get_db,
 )
 from app.models.user import UserModel
@@ -88,6 +91,7 @@ router = APIRouter(
     response_model=AssistantResponse,
 )
 async def assistant(
+    http: Request,
     request: AssistantRequest,
     current_user: UserModel = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -140,7 +144,7 @@ async def assistant(
     )
     llm = OllamaClient()
     safe_sql_executor = SafeSQLExecutor(
-        engine=engine,
+        engine=analytics_engine,
         max_rows=100,
         timeout_ms=5000,
     )
@@ -171,6 +175,20 @@ async def assistant(
         tool_executor=tool_executor,
         user_context=user_context,
     )
-    return await agent.run(
-        message=request.message,
+    limiter = getattr(http.app.state, "rate_limiter", None)
+    client = limiter.client if limiter is not None else None
+    confirmed = None
+    if request.confirm:
+        action = request.confirm.model_dump(exclude={"token"})
+        await run_in_threadpool(
+            proposal, current_user.id, action, client, request.confirm.token
+        )
+        confirmed = AgentDecision(action="tool", **action)
+    result = await agent.run(
+        message=request.message, history=request.history, confirmed=confirmed
     )
+    if pending := result.get("confirmation"):
+        pending["token"] = await run_in_threadpool(
+            proposal, current_user.id, pending, client
+        )
+    return result

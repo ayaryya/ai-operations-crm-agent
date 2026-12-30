@@ -11,6 +11,7 @@ class OpportunityDetailsResponse(BaseModel):
     engage_date: date | None
     close_date: date | None
     close_value: int | float | None
+    next_stages: list[str] = []
 
 
 class OpportunityListResponse(BaseModel):

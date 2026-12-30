@@ -28,7 +28,10 @@
         "sendTo": "={{ $('Claim Approved Email').item.json.email.recipient_email }}",
         "subject": "={{ $('Claim Approved Email').item.json.email.subject }}",
         "message": "={{ $('Claim Approved Email').item.json.email.body }}",
-        "options": {}
+        "options": {
+          "appendAttribution": false
+        },
+        "emailType": "text"
       },
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,

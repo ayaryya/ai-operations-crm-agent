@@ -17,6 +17,14 @@ class EmployeeRepository:
         statement = select(EmployeeModel).where(EmployeeModel.name.ilike(name))
         return list(self.db.scalars(statement).all())
 
+    def list_everyone(
+        self,
+    ) -> list[EmployeeModel]:
+        """Including people who left: their leads may still be under their name."""
+        return list(
+            self.db.scalars(select(EmployeeModel).order_by(EmployeeModel.id)).all()
+        )
+
     def list_active_sales_agents(
         self,
     ) -> list[EmployeeModel]:

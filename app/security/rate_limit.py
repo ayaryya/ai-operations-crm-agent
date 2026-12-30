@@ -85,7 +85,9 @@ class RateLimitMiddleware:
         peer = (scope.get("client") or ("unknown", 0))[0]
         try:
             retry = await run_in_threadpool(
-                limiter.check, peer, scope["path"].rstrip("/") == "/auth/login"
+                limiter.check,
+                peer,
+                scope["path"].rstrip("/") in {"/auth/login", "/auth/password"},
             )
         except RedisError:
             response = JSONResponse(

@@ -1,4 +1,6 @@
 import re
+from datetime import datetime, timezone
+from app.config import automation_not_before, end_of_today
 from app.models.lead import (
     LeadModel,
     LeadSource,
@@ -69,8 +71,12 @@ class LeadService:
             LeadStatus.QUALIFIED,
             LeadStatus.DISQUALIFIED,
         },
-        LeadStatus.QUALIFIED: set(),
-        LeadStatus.DISQUALIFIED: set(),
+        LeadStatus.QUALIFIED: {
+            LeadStatus.DISQUALIFIED,
+        },
+        LeadStatus.DISQUALIFIED: {
+            LeadStatus.CONTACTED,
+        },
         LeadStatus.CONVERTED: set(),
     }
 
@@ -96,6 +102,8 @@ class LeadService:
         if not email:
             return None
 
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise LeadValidationError("Enter a valid email address.")
         return email
 
     def _normalize_phone(
@@ -170,6 +178,51 @@ class LeadService:
             notes=notes,
         )
 
+    def update_details(
+        self,
+        *,
+        lead_id: int,
+        **changes,
+    ) -> LeadModel:
+        """Correct a lead's own data. Only the fields that are given change."""
+        lead = self.repository.get_by_id(lead_id)
+        if lead is None:
+            raise LeadNotFoundError("Lead not found.")
+        if not has_permission(
+            self.current_user,
+            Permission.LEAD_UPDATE,
+        ) or not self._can_modify_lead(lead):
+            raise LeadAccessDeniedError("You do not have access to this lead.")
+        clean = {"email": self._normalize_email, "phone": self._normalize_phone}
+        values = {
+            key: clean.get(key, self._normalize_optional_text)(value)
+            for key, value in changes.items()
+        }
+        if "full_name" in values and values["full_name"] is None:
+            raise LeadValidationError("Lead name cannot be empty.")
+        email, phone = values.get("email", lead.email), values.get("phone", lead.phone)
+        if email is None and phone is None:
+            raise LeadValidationError("A lead must have an email or phone number.")
+        if (
+            email is None
+            and lead.email is not None
+            and self.repository.has_waiting_drafts(lead.id)
+        ):
+            raise LeadValidationError(
+                "An email to this lead is waiting for approval. Approve or reject it first."
+            )
+        # Compare only what changed, so an old duplicate does not block other corrections.
+        if (
+            self.repository.find_duplicate(
+                email=email if email != lead.email else None,
+                phone=phone if phone != lead.phone else None,
+                other_than=lead.id,
+            )
+            is not None
+        ):
+            raise DuplicateLeadError("A lead with this email or phone already exists.")
+        return self.repository.update_details(lead, values)
+
     # لو ادمن او سيلز مانجر او المستخدم الحالي هو المستخدم اللي ف الليد او اسم العامل هو اسم العامل الحالي اللي ف الليد
     def _can_modify_lead(
         self,
@@ -190,6 +243,101 @@ class LeadService:
             return created_by_user or assigned_to_employee
 
         return False
+
+    def list_leads(
+        self,
+        *,
+        status: LeadStatus | None = None,
+        search: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        only: str | None = None,
+        ids: list[int] | None = None,
+        employee_ids: list[int] | None = None,
+    ) -> tuple[list, int]:
+        """The same leads this user may change: all of them for managers, their own for sales agents."""
+        if not has_permission(
+            self.current_user,
+            Permission.LEAD_READ,
+        ):
+            raise LeadAccessDeniedError("You do not have permission to view leads.")
+        everything = self.current_user.role in {
+            UserRole.ADMIN,
+            UserRole.SALES_MANAGER,
+        }
+        return self.repository.list_page(
+            status=status,
+            search=(search or "").strip() or None,
+            only_user_id=None if everything else self.current_user.id,
+            only_employee_id=None if everything else self.current_user.employee_id,
+            limit=limit,
+            offset=offset,
+            only=only,
+            due_before=end_of_today(),
+            ids=ids,
+            employee_ids=employee_ids,
+        )
+
+    def list_names(
+        self,
+    ) -> list:
+        """The same leads as list_leads, for finding one by its name."""
+        if not has_permission(
+            self.current_user,
+            Permission.LEAD_READ,
+        ):
+            return []
+        everything = self.current_user.role in {
+            UserRole.ADMIN,
+            UserRole.SALES_MANAGER,
+        }
+        return self.repository.list_names(
+            only_user_id=None if everything else self.current_user.id,
+            only_employee_id=None if everything else self.current_user.employee_id,
+        )
+
+    def can_follow_up(
+        self,
+        lead: LeadModel,
+    ) -> bool:
+        """Whether the daily workflow would prepare a draft for this lead once it is due."""
+        cutoff = automation_not_before()
+        created_at = (
+            lead.created_at
+            if lead.created_at.tzinfo
+            else lead.created_at.replace(tzinfo=timezone.utc)
+        )
+        return (
+            bool(lead.email)
+            and lead.status
+            in {
+                LeadStatus.NEW,
+                LeadStatus.CONTACTED,
+                LeadStatus.QUALIFIED,
+            }
+            and (cutoff is None or created_at >= cutoff)
+        )
+
+    def schedule_follow_up(
+        self,
+        *,
+        lead_id: int,
+        at: datetime | None,
+    ) -> LeadModel:
+        """Choose when the next draft is prepared. The draft still waits for approval before it is sent."""
+        lead = self.repository.get_by_id(lead_id)
+        if lead is None:
+            raise LeadNotFoundError("Lead not found.")
+        if not self._can_modify_lead(lead):
+            raise LeadAccessDeniedError("You do not have access to this lead.")
+        if at is not None:
+            if not self.can_follow_up(lead):
+                raise LeadValidationError(
+                    "This lead cannot get automatic follow-ups: it needs an email address and must be an open, recent lead."
+                )
+            if at <= datetime.now(timezone.utc):
+                raise LeadValidationError("The follow-up must be in the future.")
+        return self.repository.set_next_follow_up(lead, at)
 
     def change_status(
         self,

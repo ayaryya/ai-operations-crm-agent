@@ -90,3 +90,25 @@ def test_backup_freshness_detects_failure_missing_and_expired_status(tmp_path):
     record["last_run_status"] = "failed"
     path.write_text(json.dumps(record), encoding="utf-8-sig")
     assert probe_backup(path, now=now) == (False, "last_backup_failed")
+
+
+@pytest.mark.parametrize(
+    "n8n, expected",
+    [
+        (None, (True, "recent_verified_local_backup")),
+        ({"status": "success"}, (True, "recent_verified_local_backup")),
+        ({"status": "failed"}, (False, "n8n_backup_failed")),
+    ],
+)
+def test_monitor_reports_failed_n8n_backup(tmp_path, n8n, expected):
+    from app.operations_monitor import probe_backup
+
+    record = {
+        "last_run_status": "success",
+        "last_success_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if n8n is not None:
+        record["n8n"] = n8n
+    path = tmp_path / "status.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert probe_backup(path) == expected

@@ -1,9 +1,12 @@
+from app.agent.record_lookup import match_search
+
 from app.models.lead import (
     LeadModel,
     LeadSource,
     LeadStatus,
 )
 from app.services.lead_service import (
+    LeadAssigneeNotFoundError,
     LeadService,
 )
 import logging
@@ -46,6 +49,76 @@ def create_lead(
         "created_by_user_id": lead.created_by_user_id,
         "notes": lead.notes,
         "created_at": lead.created_at,
+    }
+
+
+def list_leads(
+    service: LeadService,
+    status: str | None = None,
+    search: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    unassigned: bool = False,
+    employee_name: str | None = None,
+    employee_id: int | None = None,
+) -> dict:
+    try:
+        lead_status = LeadStatus(str(status).lower()) if status else None
+    except ValueError as exc:
+        raise ValueError(f"Invalid lead status: {status}") from exc
+    limit, offset = min(max(int(limit), 1), 50), max(int(offset), 0)
+    only = "no_employee" if unassigned else None
+    employee_ids = [int(employee_id)] if employee_id is not None else None
+    if employee_name:
+        employee_ids = [
+            employee.id
+            for employee in service.employee_repository.find_by_name(
+                employee_name.strip()
+            )
+        ]
+        if not employee_ids:
+            raise LeadAssigneeNotFoundError("Employee not found.")
+    rows, total = service.list_leads(
+        status=lead_status,
+        search=search,
+        limit=limit,
+        offset=offset,
+        only=only,
+        employee_ids=employee_ids,
+    )
+    if (
+        search
+        and not total
+        and (ids := [row.id for row in match_search(search, service.list_names())])
+    ):
+        # The name may be saved in the other alphabet.
+        rows, total = service.list_leads(
+            status=lead_status,
+            ids=ids,
+            limit=limit,
+            offset=offset,
+            only=only,
+            employee_ids=employee_ids,
+        )
+    items = [
+        {
+            "lead_id": lead.id,
+            "full_name": lead.full_name,
+            "company_name": lead.company_name,
+            "status": lead.status.value,
+            "assigned_employee": employee,
+            "email": lead.email,
+            "phone": lead.phone,
+            "next_follow_up_at": lead.next_follow_up_at,
+        }
+        for lead, employee in rows
+    ]
+    return {
+        "items": items,
+        "count": len(items),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
     }
 
 

@@ -43,3 +43,20 @@ def automation_not_before():
     if result.tzinfo is None:
         raise RuntimeError("AUTOMATION_RECORDS_NOT_BEFORE must include a timezone")
     return result.astimezone(timezone.utc)
+
+
+def start_of_today():
+    """Midnight in the application timezone."""
+    import os
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(ZoneInfo(os.getenv("APP_TIMEZONE", "UTC"))).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+
+def end_of_today():
+    from datetime import timedelta
+
+    return start_of_today() + timedelta(days=1)

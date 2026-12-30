@@ -10,6 +10,16 @@ class AccountRepository:
     ):
         self.db = db
 
+    def add(
+        self,
+        name: str,
+    ) -> AccountModel:
+        """Added to the caller's transaction."""
+        account = AccountModel(name=name)
+        self.db.add(account)
+        self.db.flush()
+        return account
+
     def find_by_name(
         self,
         name: str,

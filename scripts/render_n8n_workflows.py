@@ -87,7 +87,12 @@ def render(config, template_dir=None):
                 if node["name"] == "Generate Follow-Up Draft1":
                     node["type"] = "n8n-nodes-base.httpRequest"
                     node["typeVersion"] = 4.5
-                    prompt = "'Write a short professional follow-up email. Return JSON with subject and body only. Do not invent facts or commitments. Lead: '+$json.full_name+'; Company: '+($json.company_name || 'N/A')"
+                    prompt = (
+                        "'Write the message part of a short, friendly business email that checks whether the recipient needs anything from us, in two to four sentences. Return JSON with subject and body only. '"
+                        "+'The greeting and the signature are added later, so write neither. Do not write any person name, and leave nothing for someone to fill in (no square brackets). '"
+                        "+'Do not mention an earlier conversation, meeting, inquiry or request: the CRM has no record of one. '"
+                        "+'Do not invent facts, prices or commitments. CRM status: '+$json.status+($json.company_name ? '; company of the recipient: '+$json.company_name : '')"
+                    )
                     node["parameters"] = {
                         "method": "POST",
                         "url": base_url + "/api/generate",

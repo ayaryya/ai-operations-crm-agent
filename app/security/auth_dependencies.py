@@ -1,3 +1,4 @@
+import hmac
 from fastapi import (
     Depends,
     HTTPException,
@@ -17,6 +18,7 @@ from app.repositories.user_repository import (
 from app.security.tokens import (
     InvalidAccessTokenError,
     decode_access_token,
+    password_mark,
 )
 from app.security.permissions import (
     Permission,
@@ -43,7 +45,7 @@ def get_current_user(
         )
 
     try:
-        user_id = decode_access_token(credentials.credentials)
+        user_id, mark = decode_access_token(credentials.credentials)
 
     except InvalidAccessTokenError as exc:
         raise HTTPException(
@@ -61,6 +63,15 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found.",
+            headers={
+                "WWW-Authenticate": "Bearer",
+            },
+        )
+
+    if not hmac.compare_digest(mark, password_mark(user.password_hash)):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="The password has changed. Sign in again.",
             headers={
                 "WWW-Authenticate": "Bearer",
             },

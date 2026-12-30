@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRM</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="login" class="login" hidden>
+  <form id="login-form" class="card">
+    <h1 data-t="appName"></h1>
+    <label><span data-t="email"></span><input name="email" type="email" autocomplete="username" required dir="ltr"></label>
+    <label><span data-t="password"></span><input name="password" type="password" autocomplete="current-password" required dir="ltr"></label>
+    <button class="primary" data-t="signIn"></button>
+    <p id="login-error" class="error" role="alert"></p>
+  </form>
+  <button class="link lang"></button>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <strong data-t="appName"></strong>
+    <nav id="tabs"></nav>
+    <span class="who"><bdi id="who"></bdi><button class="link lang"></button><button class="link" id="password" data-t="changePassword"></button><button class="link" id="logout" data-t="signOut"></button></span>
+  </header>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <section id="view"></section>
+</div>
+
+<dialog id="confirm">
+  <p id="confirm-text"></p>
+  <div class="row"><button id="confirm-yes" class="primary"></button><button id="confirm-no" data-t="cancel"></button></div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

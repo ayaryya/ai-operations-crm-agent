@@ -152,6 +152,43 @@ class AppointmentService:
             return self.current_user.employee_id == appointment.employee_id
         return False
 
+    def can_change(
+        self,
+        appointment: AppointmentModel,
+    ) -> bool:
+        """Whether it can be moved or cancelled now: open, and not waiting for the calendar."""
+        return (
+            appointment.status == AppointmentStatus.SCHEDULED
+            and appointment.calendar_sync_status == CalendarSyncStatus.SYNCED
+            and bool(appointment.google_event_id)
+            and has_permission(
+                self.current_user,
+                Permission.APPOINTMENT_UPDATE,
+            )
+            and self._can_manage_appointment(appointment)
+        )
+
+    def lead_name(
+        self,
+        appointment: AppointmentModel,
+    ) -> str | None:
+        """The client's name, only when this user may open the lead itself."""
+        lead = self.lead_repository.get_by_id(appointment.lead_id)
+        user = self.current_user
+        allowed = lead is not None and (
+            user.role
+            in {
+                UserRole.ADMIN,
+                UserRole.SALES_MANAGER,
+            }
+            or lead.created_by_user_id == user.id
+            or (
+                user.employee_id is not None
+                and lead.assigned_employee_id == user.employee_id
+            )
+        )
+        return lead.full_name if allowed else None
+
     def update_appointment(
         self,
         *,
@@ -283,6 +320,7 @@ class AppointmentService:
         end_before: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
+        include_archived: bool = True,
     ) -> list[AppointmentModel]:
 
         if not has_permission(
@@ -349,6 +387,7 @@ class AppointmentService:
             end_before=end_before,
             limit=limit,
             offset=offset,
+            include_archived=include_archived,
         )
 
     def check_employee_availability(

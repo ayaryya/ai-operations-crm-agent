@@ -1,9 +1,14 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from starlette.concurrency import run_in_threadpool
 
 from pydantic import ValidationError
+from sqlalchemy.exc import DBAPIError
+from app.agent.record_lookup import match_names
 from app.agent.tools.opportunity_tools import (
     get_opportunity_details,
     search_opportunities,
+    update_opportunity_stage,
 )
 from app.agent.tools.safe_sql_executor import (
     SQLValidationError,
@@ -14,7 +19,9 @@ from app.agent.tools.sql_analytics_tool import (
 )
 from app.services.opportunity_service import (
     OpportunityNotFoundError,
+    OpportunityPermissionError,
     OpportunityService,
+    OpportunityStageError,
 )
 from app.models.user import UserModel
 from app.security.permissions import (
@@ -22,6 +29,7 @@ from app.security.permissions import (
     has_permission,
 )
 from app.agent.tools.lead_tools import (
+    list_leads,
     create_lead,
     disqualify_lead,
     mark_lead_contacted,
@@ -81,7 +89,9 @@ from app.services.outbound_email_service import (
 from app.integrations.n8n.notification_service import (
     NotificationAutomationService,
 )
+from app.models.appointment import AppointmentStatus
 from app.agent.tools.appointment_tools import (
+    _serialize_appointment,
     list_appointments,
     check_employee_availability,
     complete_appointment,
@@ -101,7 +111,9 @@ class CRMToolExecutor:
     TOOL_PERMISSIONS = {
         "get_opportunity_details": (Permission.OPPORTUNITY_READ),
         "search_opportunities": (Permission.OPPORTUNITY_READ),
+        "update_opportunity_stage": Permission.OPPORTUNITY_UPDATE,
         "analyze_crm": (Permission.ANALYTICS_READ),
+        "list_leads": Permission.LEAD_READ,
         "create_lead": Permission.LEAD_CREATE,
         "mark_lead_contacted": (Permission.LEAD_UPDATE),
         "qualify_lead": (Permission.LEAD_UPDATE),
@@ -160,6 +172,88 @@ class CRMToolExecutor:
                 f"You do not have permission to use the tool '{tool_name}'."
             )
 
+    def _add_lead_names(
+        self,
+        result: dict,
+    ) -> dict:
+        """People think of an appointment by its client. The name is added only for leads this user may open."""
+        items = []
+        for item in result["items"]:
+            lead = (
+                self.lead_repository.get_by_id(item["lead_id"])
+                if self.lead_repository is not None
+                else None
+            )
+            named = (
+                {"lead_name": lead.full_name}
+                if lead is not None and self.lead_service._can_modify_lead(lead)
+                else {}
+            )
+            items.append({"appointment_id": item["appointment_id"], **named, **item})
+        return {**result, "items": items}
+
+    def find_leads(
+        self,
+        text: str,
+        leave_out: str = "",
+    ) -> tuple[list, bool]:
+        return match_names(text, self.lead_service.list_names(), leave_out)
+
+    def find_employees(
+        self,
+        text: str,
+        everyone: bool = False,
+    ) -> tuple[list, bool]:
+        """Employees the text gives, in either alphabet: active sales agents, or everyone. Also whether it gives the whole name."""
+        employees = self.lead_service.employee_repository
+        return match_names(
+            text,
+            [
+                SimpleNamespace(id=employee.id, full_name=employee.name)
+                for employee in (
+                    employees.list_everyone()
+                    if everyone
+                    else employees.list_active_sales_agents()
+                )
+            ],
+        )
+
+    def lead_by_id(
+        self,
+        lead_id: int,
+    ):
+        """None when the lead does not exist or this user may not open it."""
+        return next(
+            (row for row in self.lead_service.list_names() if row.id == lead_id), None
+        )
+
+    def appointments_of(
+        self,
+        lead_ids: list[int],
+        past: bool,
+    ) -> list[dict]:
+        """Open appointments of these leads: those that have started, or those still to come."""
+        now = datetime.now(timezone.utc)
+        found = []
+        for lead_id in lead_ids:
+            try:
+                rows = self.appointment_service.list_appointments(
+                    lead_id=lead_id,
+                    status=AppointmentStatus.SCHEDULED,
+                    limit=100,
+                    include_archived=False,
+                )
+            except AppointmentPermissionDeniedError:
+                return []
+            found += self._add_lead_names(
+                {"items": [_serialize_appointment(row) for row in rows]}
+            )["items"]
+        return [
+            item
+            for item in found
+            if (datetime.fromisoformat(str(item["scheduled_start"])) <= now) == past
+        ]
+
     async def execute(
         self,
         tool_name: str,
@@ -180,9 +274,31 @@ class CRMToolExecutor:
                     **arguments,
                 )
 
+            elif tool_name == "update_opportunity_stage":
+                result = update_opportunity_stage(
+                    service=self.opportunity_service,
+                    **arguments,
+                )
+
             elif tool_name == "analyze_crm":
-                result = await run_in_threadpool(
-                    self.sql_analytics_tool.run, **arguments
+                try:
+                    result = await run_in_threadpool(
+                        self.sql_analytics_tool.run, **arguments
+                    )
+                except DBAPIError:
+                    # The database message can echo SQL and schema details, so it is not returned.
+                    return {
+                        "ok": False,
+                        "error": {
+                            "code": "sql_execution_error",
+                            "message": "The analytics query could not be run. Try rephrasing the question.",
+                        },
+                    }
+
+            elif tool_name == "list_leads":
+                result = list_leads(
+                    service=self.lead_service,
+                    **arguments,
                 )
 
             elif tool_name == "create_lead":
@@ -260,14 +376,17 @@ class CRMToolExecutor:
                 )
 
             elif tool_name == "list_appointments":
-                result = list_appointments(
-                    service=self.appointment_service,
-                    **arguments,
+                result = self._add_lead_names(
+                    list_appointments(
+                        service=self.appointment_service,
+                        **arguments,
+                    )
                 )
 
             elif tool_name == "check_employee_availability":
                 result = check_employee_availability(
                     service=self.appointment_service,
+                    employee_repository=self.lead_service.employee_repository,
                     **arguments,
                 )
 
@@ -296,6 +415,18 @@ class CRMToolExecutor:
                 "ok": False,
                 "error": {
                     "code": "opportunity_not_found",
+                    "message": str(exc),
+                },
+            }
+
+        except (
+            OpportunityPermissionError,
+            OpportunityStageError,
+        ) as exc:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "opportunity_not_changed",
                     "message": str(exc),
                 },
             }

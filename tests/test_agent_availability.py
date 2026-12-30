@@ -1,4 +1,5 @@
 import asyncio, threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import httpx
 from app.agent.crm_agent import CRMAgent, AgentDecision
@@ -8,6 +9,7 @@ def test_model_wait_does_not_block_event_loop():
     entered = threading.Event()
     release = threading.Event()
     agent = CRMAgent.__new__(CRMAgent)
+    agent.tool_executor = SimpleNamespace(find_leads=lambda text: ([], False))
 
     def plan(message):
         entered.set()

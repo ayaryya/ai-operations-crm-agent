@@ -15,6 +15,17 @@ class LoginRequest(BaseModel):
     )
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+    new_password: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str

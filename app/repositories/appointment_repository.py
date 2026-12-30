@@ -488,10 +488,14 @@ class AppointmentRepository:
         end_before: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
+        include_archived: bool = True,
     ) -> list[AppointmentModel]:
         stmt = select(AppointmentModel)
         if employee_id is not None:
             stmt = stmt.where(AppointmentModel.employee_id == employee_id)
+
+        if not include_archived:
+            stmt = stmt.where(AppointmentModel.automation_archived_at.is_(None))
 
         if lead_id is not None:
             stmt = stmt.where(AppointmentModel.lead_id == lead_id)

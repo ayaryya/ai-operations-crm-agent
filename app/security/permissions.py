@@ -8,7 +8,9 @@ from app.models.user import (
 class Permission(str, Enum):
     OPPORTUNITY_READ = "crm.opportunity.read"
     ANALYTICS_READ = "crm.analytics.read"
+    LEAD_READ = "crm.lead.read"
     LEAD_CREATE = "crm.lead.create"
+    USER_MANAGE = "crm.user.manage"
     OPPORTUNITY_UPDATE = "crm.opportunity.update"
     OPPORTUNITY_ASSIGN = "crm.opportunity.assign"
     LEAD_UPDATE = "crm.lead.update"
@@ -27,6 +29,8 @@ ROLE_PERMISSIONS: dict[
     set[Permission],
 ] = {
     UserRole.ADMIN: {
+        Permission.USER_MANAGE,
+        Permission.LEAD_READ,
         Permission.OPPORTUNITY_READ,
         Permission.ANALYTICS_READ,
         Permission.LEAD_CREATE,
@@ -43,8 +47,8 @@ ROLE_PERMISSIONS: dict[
         Permission.EMAIL_APPROVE,
     },
     UserRole.SALES_MANAGER: {
+        Permission.LEAD_READ,
         Permission.OPPORTUNITY_READ,
-        Permission.ANALYTICS_READ,
         Permission.LEAD_CREATE,
         Permission.OPPORTUNITY_UPDATE,
         Permission.OPPORTUNITY_ASSIGN,
@@ -59,6 +63,7 @@ ROLE_PERMISSIONS: dict[
         Permission.EMAIL_APPROVE,
     },
     UserRole.SALES_AGENT: {
+        Permission.LEAD_READ,
         Permission.OPPORTUNITY_READ,
         Permission.LEAD_CREATE,
         Permission.OPPORTUNITY_UPDATE,

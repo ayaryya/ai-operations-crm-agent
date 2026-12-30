@@ -205,7 +205,7 @@
         },
         "eventId": "={{ $('Webhook').item.json.body.appointment.google_event_id }}",
         "updateFields": {
-          "description": "={{\n'CRM Appointment\\n'\n+ 'Lead ID: ' + $('Webhook').item.json.body.appointment.lead_id\n+ '\\nEmployee ID: ' + $('Webhook').item.json.body.appointment.employee_id\n+ '\\nAppointment ID: ' + $('Webhook').item.json.body.appointment.id\n}}",
+          "description": "={{\n'CRM Appointment\\n'\n+ 'Lead ID: ' + $('Webhook').item.json.body.appointment.lead_id\n+ '\\nEmployee ID: ' + $('Webhook').item.json.body.appointment.employee_id\n+ '\\nAppointment ID: ' + $('Webhook').item.json.body.appointment.id\n+ '\\nNotes: ' + ($('Webhook').item.json.body.appointment.notes || '')\n}}",
           "end": "={{ $('Webhook').item.json.body.appointment.scheduled_end }}",
           "start": "={{ $('Webhook').item.json.body.appointment.scheduled_start }}",
           "summary": "={{ 'CRM Appointment - ' + $('Webhook').item.json.body.appointment.lead_name }}"

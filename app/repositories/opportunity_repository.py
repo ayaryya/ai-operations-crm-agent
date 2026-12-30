@@ -1,4 +1,4 @@
-from sqlalchemy import func, select, false
+from sqlalchemy import func, or_, select, false
 from sqlalchemy.orm import Session
 from app.models.account import AccountModel
 from app.models.employee import EmployeeModel
@@ -50,7 +50,6 @@ class OpportunityRepository:
                 statement = statement.where(
                     OpportunityModel.employee_id.in_(allowed_employee_ids)
                 )
-        return self.db.scalar(statement)
         result = self.db.execute(statement).mappings().one_or_none()
         if result is None:
             return None
@@ -62,6 +61,7 @@ class OpportunityRepository:
         product: str | None = None,
         sales_agent: str | None = None,
         account: str | None = None,
+        search: str | None = None,
         limit: int = 20,
         offset: int = 0,
         allowed_employee_ids: set[int] | None = None,
@@ -102,6 +102,9 @@ class OpportunityRepository:
         if account is not None:
             statement = statement.where(AccountModel.name.ilike(f"%{account}%"))
 
+        if search:
+            statement = statement.where(self._matches(search))
+
         if allowed_employee_ids is not None:
             if not allowed_employee_ids:
                 statement = statement.where(false())
@@ -111,7 +114,9 @@ class OpportunityRepository:
                     OpportunityModel.employee_id.in_(allowed_employee_ids)
                 )
 
-        statement = statement.order_by(OpportunityModel.id).limit(limit).offset(offset)
+        statement = (
+            statement.order_by(OpportunityModel.id.desc()).limit(limit).offset(offset)
+        )
         results = self.db.execute(statement).mappings().all()
         return [dict(result) for result in results]
 
@@ -121,6 +126,7 @@ class OpportunityRepository:
         product: str | None = None,
         sales_agent: str | None = None,
         account: str | None = None,
+        search: str | None = None,
         allowed_employee_ids: set[int] | None = None,
     ) -> int:
         statement = (
@@ -151,6 +157,9 @@ class OpportunityRepository:
         if account is not None:
             statement = statement.where(AccountModel.name.ilike(f"%{account}%"))
 
+        if search:
+            statement = statement.where(self._matches(search))
+
         if allowed_employee_ids is not None:
             if not allowed_employee_ids:
                 statement = statement.where(false())
@@ -160,6 +169,34 @@ class OpportunityRepository:
                     OpportunityModel.employee_id.in_(allowed_employee_ids)
                 )
         return self.db.scalar(statement) or 0
+
+    @staticmethod
+    def _matches(
+        search: str,
+    ):
+        columns = (
+            OpportunityModel.external_id,
+            AccountModel.name,
+            ProductModel.name,
+            EmployeeModel.name,
+        )
+        return or_(*(column.icontains(search, autoescape=True) for column in columns))
+
+    def get_for_update(
+        self,
+        external_id: str,
+        allowed_employee_ids: set[int] | None = None,
+    ) -> OpportunityModel | None:
+        statement = select(OpportunityModel).where(
+            OpportunityModel.external_id == external_id
+        )
+        if allowed_employee_ids is not None:
+            statement = statement.where(
+                OpportunityModel.employee_id.in_(allowed_employee_ids)
+            )
+        return self.db.scalar(
+            statement.with_for_update().execution_options(populate_existing=True)
+        )
 
     def create_from_lead(
         self,
