@@ -1,5 +1,7 @@
 # AI Operations CRM Agent
 
+[Try the interactive dashboard with synthetic data](portfolio/showcase/README.md) | Run `python portfolio/showcase/start.py` with Docker running.
+
 A bilingual Arabic and English sales CRM with a browser dashboard and an AI assistant that turns natural-language requests into permission-checked CRM actions. A sales rep can qualify a lead, schedule a meeting and prepare a follow-up. Sending the email requires a separate, authenticated approval.
 
 **Python · FastAPI · PostgreSQL · SQLAlchemy · Ollama · n8n · Redis · Docker**

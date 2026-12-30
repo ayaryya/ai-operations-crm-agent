@@ -32,3 +32,5 @@ local-workflows/
 .idea/
 .vscode/
 .DS_Store
+
+portfolio/showcase/.env.showcase

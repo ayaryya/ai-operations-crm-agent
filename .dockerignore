@@ -8,3 +8,6 @@ backups
 data
 *.dump
 *.ipynb
+
+portfolio/
+**/.env*
